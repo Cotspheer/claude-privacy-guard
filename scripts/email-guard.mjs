@@ -4,7 +4,10 @@
 //   - it leaves the computer and holds a secret or one of the user's confidential terms
 //     (with "mode: everywhere" in the terms file, a term is denied in every tool call),
 //   - it would write the placeholder of a hidden value into a file,
-//   - it would print a file of private keys or tokens (id_rsa, *.pem, .aws/credentials), or
+//   - it would print a file of private keys or tokens (id_rsa, *.pem, .aws/credentials),
+//   - it opens, searches or changes a file or folder the user closed to Claude ("blockedPaths"),
+//   - it reaches a system the user closed, or one they confirm each call to (asked, or refused where no
+//     question reaches them), or
 //   - it is a `git commit` and the changes to be committed add an email address.
 
 import { execFileSync } from 'node:child_process';
@@ -13,8 +16,10 @@ import { resolve } from 'node:path';
 import { credentialKind, keyFilesPrinted } from './credentials.mjs';
 import { PLACEHOLDER, countBlocked, loadAllow, readHookInput } from './lib.mjs';
 import { isOffice } from './office.mjs';
+import { blockedBy, blockedInCommand } from './paths.mjs';
 import { closeGaps, extractScript, isPicture, pictureSettings, textOf } from './pictures.mjs';
 import { cannotAsk, orgSettingsFile, settingsFile } from './settings.mjs';
+import { systemDecision } from './systems.mjs';
 import { PERSONAL_PLACEHOLDER, SECRET_PLACEHOLDER, TERM_PLACEHOLDER, findingsIn, isOutbound, loadTermLists, maskSecrets, maskTerms } from './sensitive.mjs';
 
 const WRITING_FIELDS = { Write: ['content'], Edit: ['new_string'], NotebookEdit: ['new_source'] };
@@ -206,6 +211,39 @@ function keyFileReason(payload) {
   );
 }
 
+/** The reason to refuse a call into a file or folder the user closed to Claude, or undefined. */
+function blockedReason(payload) {
+  const tool = payload.tool_name;
+  const input = payload.tool_input ?? {};
+  const cwd = payload.cwd;
+  const shell = tool === 'Bash' || tool === 'PowerShell';
+  const paths = [];
+  for (const key of ['file_path', 'path', 'notebook_path']) if (blockedBy(input[key], cwd)) paths.push(input[key]);
+  if (tool === 'Glob' || tool === 'Grep') {
+    // A search without a folder runs where the session stands; a pattern can name the folder itself ("secrets/**").
+    const base = typeof input.path === 'string' && input.path ? input.path : (cwd ?? '.');
+    if (blockedBy(base, cwd)) paths.push(base);
+    for (const glob of [tool === 'Glob' ? input.pattern : undefined, input.glob]) {
+      const fixed = typeof glob === 'string' ? glob.split(/[*?[{]/)[0] : '';
+      if (fixed && blockedBy(resolve(cwd ?? process.cwd(), base, fixed), cwd)) paths.push(glob);
+    }
+  }
+  if (shell) {
+    const command = asText(input.command);
+    // The rules skill's own commands name the path they close or open again.
+    const ownCommand = /\brules\.mjs["']?\s+(?:block|unblock)\b/.test(command) && !/[|;&\n`]|\$\(/.test(command);
+    if (!ownCommand) {
+      paths.push(...blockedInCommand(command, cwd).map((hit) => hit.path));
+      if (cwd && blockedBy(cwd, cwd)) paths.push(cwd);
+    }
+  }
+  if (paths.length === 0) return undefined;
+  return (
+    `privacy-guard: this ${tool} call reaches ${[...new Set(paths)].join(', ')}, which the user closed to Claude ("blockedPaths" in ${settingsFile()}). ` +
+    'Such files and folders are not opened, searched, listed or changed. Do not reach them another way (a script, a copy, another spelling). If the task needs one, say so and ask the user.'
+  );
+}
+
 /**
  * A change to the guard's own settings is the person's to confirm: a rule switched off or a file allowed there
  * opens what the guard closes. Where no question reaches them, the change is refused.
@@ -231,10 +269,10 @@ function settingsDecision(payload) {
   const writes = ((tool === 'Write' || tool === 'Edit') && isGuarded(input.file_path ?? '')) || ((tool === 'Bash' || tool === 'PowerShell') && named(input.command) && /(?:>|\bset-content\b|\bout-file\b|\btee\b|\bsed\b|\bmv\b|\bcp\b|\bmove-item\b|\bcopy-item\b|\brm\b|\bremove-item\b|writeFile)/i.test(asText(input.command)));
   // The rules skill's script is the way to change the settings. What tightens the guard (enable, add) runs;
   // what loosens it (a rule off, a value or a file allowed, a rule taken out) is the person's to confirm.
-  const loosens = (tool === 'Bash' || tool === 'PowerShell') && /\brules\.mjs["']?\s+(?:disable|allow|remove|pictures)\b/.test(asText(input.command));
+  const loosens = (tool === 'Bash' || tool === 'PowerShell') && /\brules\.mjs["']?\s+(?:(?:disable|allow|remove|pictures|unblock)\b|system\s+(?:remove\b|\S+\s+allow\b))/.test(asText(input.command));
   if (!writes && !loosens) return undefined;
   const what = loosens
-    ? 'privacy-guard: this call loosens the guard: it switches a rule off, allows a value, a file or a folder, takes a rule out, or changes how pictures are handled.'
+    ? 'privacy-guard: this call loosens the guard: it switches a rule off, allows a value, a file or a folder, takes a rule out, changes how pictures are handled, opens a blocked file or folder again, or opens a system.'
     : "privacy-guard: this call changes the guard's settings (privacy-guard.json), where rules are switched off and files are allowed.";
   if (cannotAsk(payload.permission_mode)) {
     return { deny: `${what} The person has to confirm that, and this session runs in the permission mode "${payload.permission_mode}", where a question does not reach them. Show them the change and let them make it.` };
@@ -243,10 +281,12 @@ function settingsDecision(payload) {
 }
 
 const payload = await readHookInput('email-guard');
-const reason = reasonToDeny(payload) ?? keyFileReason(payload);
+const reason = reasonToDeny(payload) ?? keyFileReason(payload) ?? blockedReason(payload);
 if (reason) deny(reason);
 else {
-  const decision = settingsDecision(payload) ?? pictureDecision(payload);
+  // A refusal goes before a question.
+  const decisions = [settingsDecision(payload), systemDecision(payload), pictureDecision(payload)].filter(Boolean);
+  const decision = decisions.find((item) => item.deny) ?? decisions[0];
   if (decision?.deny) deny(decision.deny);
   else if (decision?.ask) {
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: decision.ask } }));

@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { countBlocked, loadAllow, readHookInput } from './lib.mjs';
 import { loadSettings } from './settings.mjs';
+import { allSystems, modeOf } from './systems.mjs';
 
 const payload = await readHookInput('session-rule');
 
@@ -19,6 +20,25 @@ if (existsSync(rule)) process.stdout.write(readFileSync(rule, 'utf8'));
 // How documents and pictures are read, with the path of the guard's reader on this computer.
 const documents = join(here, '..', 'rules', 'documents.md');
 if (existsSync(documents)) process.stdout.write(`\n${readFileSync(documents, 'utf8').replace('{extract}', join(here, 'extract-text.mjs')).replace('{handling}', handling())}`);
+
+// How to treat systems and data that are not the project's own, with what the user closed on this computer.
+const systemsRule = join(here, '..', 'rules', 'systems.md');
+if (existsSync(systemsRule)) process.stdout.write(`\n${readFileSync(systemsRule, 'utf8').replace('{systems}\n', closed())}`);
+
+/** What the user set apart on this computer, as lines of the rule. The patterns themselves are not named: they can be confidential. */
+function closed() {
+  const lines = [];
+  const set = allSystems().filter((system) => modeOf(system.id) !== 'allow');
+  if (set.length > 0) {
+    const named = set.map((system) => `${system.id} (${modeOf(system.id) === 'deny' ? 'closed' : 'the user confirms each call'})`).join(', ');
+    lines.push(`- On this computer the user set these systems apart: ${named}. The guard refuses or asks; a refusal is by design. Don't reach such a system another way (a script, another tool, another spelling): say what you need and why, and let the user run it.`);
+  }
+  const paths = loadSettings().blockedPaths.length;
+  if (paths > 0) {
+    lines.push(`- ${paths} file or folder pattern${paths === 1 ? '' : 's'} ${paths === 1 ? 'is' : 'are'} closed to you on this computer. A call into one is refused, by design: don't open, copy or search those files another way, and ask the user when a task needs one.`);
+  }
+  return lines.length ? `${lines.join('\n')}\n` : '';
+}
 
 /** How images and documents are handled on this computer, as the lines of the rule that say when to use the reader. */
 function handling() {

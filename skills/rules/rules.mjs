@@ -9,6 +9,13 @@
 //   node rules.mjs allow   value|pattern|file <entry>...     what no rule reports, or files the credential guard leaves alone
 //   node rules.mjs unallow value|pattern|file <entry>...
 //   node rules.mjs pictures [images|documents] check|confirm|strict|off     how images and PDFs are handled
+//   node rules.mjs block   <glob>...               files and folders Claude does not open, search or change
+//   node rules.mjs unblock <glob>...
+//   node rules.mjs systems [<id>]                  the systems the guard knows, and the mode each is in
+//   node rules.mjs system <id>|all allow|ask|deny  set a system's mode
+//   node rules.mjs system add <system.json>        a system of your own; system remove <id>
+//   node rules.mjs system test "<command>"         which systems a shell command reaches
+//   node rules.mjs system check [--days 30] [<id>...]    how often the stored sessions reached each system
 //   node rules.mjs add <rule.json>                 a rule of your own, see below
 //   node rules.mjs remove <id>...                  take a rule of your own out
 //   node rules.mjs test [<text>...]                which rules find something in this text (no text: standard input)
@@ -26,9 +33,11 @@ import { createReadStream, existsSync, readdirSync, readFileSync, statSync, writ
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { configDir } from '../../scripts/lib.mjs';
+import { globToRegExp } from '../../scripts/paths.mjs';
 import { CHECKS, allRules, customRule, findSensitive, findWith } from '../../scripts/rules.mjs';
 import { isOutbound } from '../../scripts/sensitive.mjs';
-import { PERSONAL_IDS, loadSettings, orgSettingsFile, settingsFile } from '../../scripts/settings.mjs';
+import { PERSONAL_IDS, SYSTEM_MODES, loadSettings, orgSettingsFile, settingsFile } from '../../scripts/settings.mjs';
+import { allSystems, customSystem, modeOf, systemsIn } from '../../scripts/systems.mjs';
 
 const args = process.argv.slice(2);
 const command = args.shift();
@@ -98,6 +107,9 @@ function status() {
   console.log(`Allowed values: ${settings.allowedValues.length}, allowed patterns: ${settings.allowedPatterns.length} (shown by: status --allowed)`);
   console.log(`Credential files: ${settings.credentialFiles}; left alone: ${settings.credentialFilesAllowed.join(', ') || 'none'}`);
   console.log(`Images: ${settings.pictures.images}. PDFs and pasted Office files: ${settings.pictures.documents}. Folders whose pictures pass in "strict" and "confirm": ${settings.picturesAllowed.join(', ') || 'none'}`);
+  console.log(`Files and folders closed to Claude: ${settings.blockedPaths.join(', ') || 'none'}`);
+  const guarded = allSystems().filter((item) => modeOf(item.id) !== 'allow');
+  console.log(`Systems: ${guarded.map((item) => `${item.id} (${modeOf(item.id)})`).join(', ') || 'none set, every one is open'} (all of them: systems)`);
   if (args.includes('--allowed')) {
     for (const value of settings.allowedValues) console.log(`  value    ${value}`);
     for (const value of settings.allowedPatterns) console.log(`  pattern  ${value}`);
@@ -354,6 +366,178 @@ async function check() {
   }
 }
 
-const commands = { status, list, pictures, enable, disable, allow: () => allow(true), unallow: () => allow(false), add, remove, test, check };
+// --- files and folders closed to Claude ---------------------------------------------------------------------
+
+function block(add) {
+  if (args.length === 0) fail(`Use: ${add ? 'block' : 'unblock'} <glob>... , for example: block "E:/Clients/**" "*.kdbx" secrets`);
+  if (add) {
+    for (const glob of args) {
+      if (!glob.replace(/[*?/\\.\s]/g, '')) fail(`"${glob}" would close every file. Name a folder, a file name or a kind of file.`);
+      globToRegExp(glob);
+    }
+  } else {
+    const org = loadSettings().orgBlockedPaths.filter((glob) => args.includes(glob));
+    if (org.length) fail(`${org.join(', ')}: set by the organisation's settings, which cannot be changed here.`);
+  }
+  const changed = change('blockedPaths', args, add);
+  console.log(changed.length ? `${add ? 'Closed to Claude' : 'Open again'}: ${changed.join(', ')}. ${restart}` : 'Nothing changed.');
+}
+
+// --- systems ------------------------------------------------------------------------------------------------
+
+const recognisedBy = (system) =>
+  [
+    system.commands?.length && `commands ${system.commands.join(', ')}`,
+    system.hosts?.length && `hosts ${system.hosts.join(', ')}`,
+    system.tools?.length && `tools ${system.tools.join(', ')}`,
+    system.patterns?.length && `${system.patterns.length} pattern(s)`,
+  ].filter(Boolean);
+
+function systems() {
+  const settings = loadSettings();
+  const only = args[0];
+  for (const system of allSystems()) {
+    if (only && system.id !== only) continue;
+    const org = settings.orgSystems[system.id] && settings.orgSystems[system.id] !== 'allow' ? '  (set by the organisation)' : '';
+    console.log(`${modeOf(system.id).padEnd(5)}  ${system.id}${system.custom ? ' (your own)' : ''}: ${system.description}${org}`);
+    if (only) for (const line of recognisedBy(system)) console.log(`         ${line}`);
+  }
+  for (const spec of settings.customSystems) {
+    try {
+      customSystem(spec);
+    } catch (error) {
+      console.log(`NOT IN USE  ${spec.id}: ${error.message}`);
+    }
+  }
+  if (!only) console.log('\nallow: the guard does not look. ask: you confirm each call (refused where no question reaches you). deny: refused.\nDetails of one: systems <id>. Set one: system <id> allow|ask|deny');
+}
+
+async function system() {
+  const first = args.shift();
+  if (first === 'add') return systemAdd();
+  if (first === 'remove') return systemRemove();
+  if (first === 'test') return systemTest();
+  if (first === 'check') return systemCheck();
+  const mode = args[0];
+  if (!first || !SYSTEM_MODES.includes(mode)) fail('Use: system <id> allow|ask|deny, system add <system.json>, system remove <id>, system test "<command>", system check [--days 30] [<id>...]');
+  const ids = first === 'all' ? allSystems().map((item) => item.id) : [first];
+  const known = new Set(allSystems().map((item) => item.id));
+  const org = loadSettings().orgSystems;
+  const settings = own();
+  const modes = settings.systems && typeof settings.systems === 'object' ? { ...settings.systems } : {};
+  for (const id of ids) {
+    if (!known.has(id)) fail(`There is no system "${id}". See: systems`);
+    if (SYSTEM_MODES.indexOf(mode) < SYSTEM_MODES.indexOf(org[id] ?? 'allow')) {
+      if (first === 'all') continue;
+      fail(`"${id}" is set to "${org[id]}" by the organisation's settings and cannot be opened further here.`);
+    }
+    if (mode === 'allow') delete modes[id];
+    else modes[id] = mode;
+  }
+  if (Object.keys(modes).length) settings.systems = modes;
+  else delete settings.systems;
+  save(settings);
+  console.log(`${ids.join(', ')}: ${mode}. ${restart}`);
+}
+
+function systemAdd() {
+  const file = args[0];
+  if (!file || !existsSync(file)) fail('Use: system add <system.json> with { "id", "description", "commands", "hosts", "tools", "patterns", "match", "noMatch" }.');
+  let spec;
+  try {
+    spec = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (error) {
+    fail(`${file} is no valid JSON (${error.message}).`);
+  }
+  const { match = [], noMatch = [], ...rest } = spec;
+  let built;
+  try {
+    built = customSystem(rest);
+  } catch (error) {
+    fail(`The system is not stored: ${error.message}.`);
+  }
+  if (allSystems().some((item) => item.id === built.id)) fail(`There is a system "${built.id}" already. Take your own out first (system remove ${built.id}), or choose another id.`);
+  for (const entry of built.patterns) {
+    const slow = tooSlow(entry.pattern, entry.flags ?? '');
+    if (slow) fail(`The system is not stored: the pattern ${entry.pattern}: ${slow}`);
+  }
+  if (!Array.isArray(match) || match.length === 0) fail('The system is not stored: "match" has to list at least one shell command that reaches the system.');
+  const reaches = (command) => systemsIn('Bash', { command }, [built]).length > 0;
+  const missed = match.filter((command) => !reaches(command));
+  const caught = (Array.isArray(noMatch) ? noMatch : []).filter(reaches);
+  if (missed.length) console.error(`Not recognised: ${missed.join(' | ')}`);
+  if (caught.length) console.error(`Recognised, though it should pass: ${caught.join(' | ')}`);
+  if (missed.length || caught.length) fail('The system is not stored.');
+  const settings = own();
+  const { custom, ...stored } = built;
+  for (const key of ['commands', 'hosts', 'tools', 'patterns']) if (stored[key].length === 0) delete stored[key];
+  settings.customSystems = [...listOf(settings, 'customSystems'), stored];
+  save(settings);
+  console.log(`Stored: ${built.id}. It is in the mode "allow" until you set it: system ${built.id} ask`);
+}
+
+function systemRemove() {
+  if (args.length === 0) fail('Name the systems of your own to take out.');
+  const settings = own();
+  const before = listOf(settings, 'customSystems');
+  const after = before.filter((item) => !args.includes(item?.id));
+  if (after.length === before.length) fail(`None of ${args.join(', ')} is a system of your own. A built-in one is opened with: system <id> allow`);
+  if (after.length) settings.customSystems = after;
+  else delete settings.customSystems;
+  if (settings.systems) for (const id of args) delete settings.systems[id];
+  if (settings.systems && Object.keys(settings.systems).length === 0) delete settings.systems;
+  save(settings);
+  console.log(`Taken out: ${before.length - after.length} system(s). ${restart}`);
+}
+
+async function systemTest() {
+  let command = args.join(' ');
+  if (!command) for await (const chunk of process.stdin) command += chunk;
+  const found = systemsIn('Bash', { command });
+  if (found.length === 0) return console.log('This command reaches no system the guard knows.');
+  for (const item of found) console.log(`${item.id} (${item.by}): ${modeOf(item.id)}`);
+}
+
+/** How often the stored sessions reached each system: what "ask" or "deny" would have met. */
+async function systemCheck() {
+  const days = Number(option('--days')) || 30;
+  const all = allSystems();
+  for (const id of args) if (!all.some((item) => item.id === id)) fail(`There is no system "${id}". See: systems`);
+  const wanted = args.length ? all.filter((item) => args.includes(item.id)) : all;
+  console.log(`Reading the sessions of the last ${days} days ...`);
+  const counts = new Map(wanted.map((item) => [item.id, { calls: 0, by: new Map() }]));
+  let total = 0;
+  for (const file of transcripts(join(configDir(), 'projects'), Date.now() - days * 86400000)) {
+    for await (const line of createInterface({ input: createReadStream(file, 'utf8'), crlfDelay: Infinity })) {
+      if (!line.includes('"tool_use"')) continue;
+      let record;
+      try {
+        record = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      for (const block of Array.isArray(record.message?.content) ? record.message.content : []) {
+        if (block?.type !== 'tool_use') continue;
+        total++;
+        for (const hit of systemsIn(block.name, block.input, wanted)) {
+          const count = counts.get(hit.id);
+          count.calls++;
+          count.by.set(hit.by, (count.by.get(hit.by) ?? 0) + 1);
+        }
+      }
+    }
+  }
+  console.log(`${total} tool call(s).\n`);
+  for (const [id, count] of counts) {
+    if (count.calls === 0) {
+      console.log(`${id}: not reached in this history.`);
+      continue;
+    }
+    const top = [...count.by].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([by, times]) => `${by} (${times})`);
+    console.log(`${id}: reached by ${count.calls} call(s): ${top.join(', ')}. In the mode "ask" each of them is a question to you, and a refusal in a permission mode where no question reaches you.`);
+  }
+}
+
+const commands = { status, list, pictures, block: () => block(true), unblock: () => block(false), systems, system, enable, disable, allow: () => allow(true), unallow: () => allow(false), add, remove, test, check };
 if (!commands[command]) fail(`Commands: ${Object.keys(commands).join(', ')}. Checks a rule of your own can name: ${Object.keys(CHECKS).join(', ')}. See the top of this file.`);
 await commands[command]();

@@ -1,6 +1,6 @@
 ---
 name: rules
-description: Manage the privacy guard's rules for secrets and personal data. Switches rules on and off (IBAN, Swiss AHV number, payment card, phone number, US social security number), allows single values or files a rule is wrong about, and builds a new rule from the user's description of what to protect (a matter number, a customer id, a patient number, an internal token format), tests it and checks against the user's own session history whether it would get in their way. Use when the user wants to protect a kind of value, asks which rules exist or why a value was hidden or a call refused, wants to stop a false alarm, or sets rules up for a team or an organisation.
+description: Manage the privacy guard's rules for secrets and personal data. Switches rules on and off (IBAN, Swiss AHV number, payment card, phone number, US social security number), allows single values or files a rule is wrong about, and builds a new rule from the user's description of what to protect (a matter number, a customer id, a patient number, an internal token format), tests it and checks against the user's own session history whether it would get in their way. Also closes files and folders to Claude by glob, and sets which systems Claude may reach (Kubernetes, Azure, AWS, databases, monitoring, remote shells, systems of the user's own): open, confirmed call by call, or refused. Use when the user wants to protect a kind of value, asks which rules exist or why a value was hidden or a call refused, wants to stop a false alarm, wants Claude kept out of a folder, a file, a command line tool, a database, a cluster or another system, or sets rules up for a team or an organisation.
 ---
 
 # Rules for secrets and personal data
@@ -21,13 +21,21 @@ Do not edit that file yourself.
 | Take an allowance back | `node rules.mjs unallow value|pattern|file "<entry>"` |
 | How images and PDFs are handled | `node rules.mjs pictures off` or `pictures images off`, `pictures documents confirm` |
 | A folder whose pictures pass in "strict" and "confirm" | `node rules.mjs allow folder "<folder>"` |
+| Close files and folders to Claude | `node rules.mjs block "E:/Clients/**" "*.kdbx" secrets` |
+| Open one again | `node rules.mjs unblock "<glob>"` |
+| The systems and their modes | `node rules.mjs systems`, details: `systems databases` |
+| Set a system's mode | `node rules.mjs system kubernetes ask` (`allow`, `ask`, `deny`; `all` for every system) |
+| A system of the user's own | `node rules.mjs system add <system.json>`, `system remove <id>` |
+| Which systems a command reaches | `node rules.mjs system test "<command>"` |
+| How often each system was reached | `node rules.mjs system check` |
 | A rule of the user's own | `node rules.mjs add <rule.json>` |
 | Take such a rule out | `node rules.mjs remove <id>` |
 | Which rules find something in a text | `node rules.mjs test "<text>"` |
 | Would a rule get in the way | `node rules.mjs check <id>` |
 
-What tightens the guard runs at once: `enable`, `add`. What loosens it brings up a question to the user, by
-design: `disable`, `allow`, `remove`, `pictures`. Say before you run one of those what it does and why; in a permission mode
+What tightens the guard runs at once: `enable`, `add`, `block`, `system <id> ask` or `deny`, `system add`.
+What loosens it brings up a question to the user, by design: `disable`, `allow`, `remove`, `pictures`,
+`unblock`, `system <id> allow`, `system remove`. Say before you run one of those what it does and why; in a permission mode
 where no question reaches the user it is refused, and then you give them the command to run themselves, in a
 message of its own with the command alone in a code block.
 
@@ -133,6 +141,81 @@ app all day and those hold test addresses:
 A session is told at its start how files are handled, so a change reaches a running session's hooks at once
 and its instructions with the next session.
 
+## Files and folders closed to Claude
+
+`block` takes globs. Turn what the user describes into the narrowest glob that covers it:
+
+| The user says | Glob |
+|---|---|
+| "my client folder on E:" | `E:/Clients/**` |
+| "anything in a folder called secrets" | `secrets` |
+| "password databases" | `*.kdbx` |
+| "the contracts folder of every client" | `clients/*/contracts` |
+| "spreadsheets in any hr folder" | `**/hr/*.xlsx` |
+| "my documents" | `~/Documents/**` |
+
+A name without `/` holds wherever it lies. `*` stays inside one name, `**` crosses folders, `?` is one
+character, `~` is the home folder. A folder closes everything below it. Case is ignored.
+
+After `block`, tell the user what it does: a call that opens, searches, lists or changes such a path is
+refused, a shell command that names one too, and a search over a folder above leaves its lines out. And what
+it does not: the file's name still shows in a plain listing, and a program you write and run could read it.
+If a refusal then gets in the way of ordinary work (a glob such as `config` that matches in every project),
+narrow the glob: `unblock` the wide one, `block` a narrower one.
+
+When a call of yours is refused for a blocked path, that is the guard working. Don't reach the file another
+way. Tell the user which path the task needs and let them decide.
+
+## Systems
+
+A system is something a call can reach beyond the project: a cluster, a cloud subscription, a database, logs.
+Each has a mode:
+
+- `allow`: the guard does not look. Every system starts here.
+- `ask`: the user is shown the single call and confirms it. In a permission mode where no question reaches
+  them (auto, bypass, "don't ask") the call is refused in place of the question.
+- `deny`: refused.
+
+When the user wants Claude kept out of systems:
+
+1. Run `systems` and `system check`, and tell them per system how often their sessions of the last 30 days
+   reached it and by what ("databases: 234 calls, mostly psql and connection strings"). That number is how
+   many questions `ask` would have meant.
+2. Ask which systems to set and to what. Point out the cost before they choose: a developer who runs a local
+   database all day and works in auto mode will have every `psql` refused under `databases ask`.
+3. Run `system <id> ask` or `deny` for each.
+4. Say what the check is: it reads the call. It sees the program a shell command runs (also inside
+   `bash -c`, `docker exec`, behind `sudo`), host names, connection strings and tool names. It does not see
+   what a script does once it runs. What must hold whatever is tried is the user's to set outside Claude: a
+   command line that is not signed in or has a read-only account, no stored database password, a kubeconfig
+   without the production cluster.
+
+**A system of the user's own** (their Grafana, an internal admin API, a customer's host). Ask what reaches it:
+a program, a host name with or without a port, an MCP tool. Write a file with the Write tool into a temporary
+folder:
+
+```json
+{
+  "id": "grafana-local",
+  "description": "our Grafana",
+  "hosts": ["localhost:3021", "grafana.example.com"],
+  "commands": ["grafana-cli"],
+  "tools": ["mcp__*grafana*"],
+  "match": ["curl http://localhost:3021/api/search"],
+  "noMatch": ["curl http://localhost:5173/"]
+}
+```
+
+`commands` are program names (`*` allowed; two words such as `az monitor` mean the program with that word
+behind it). `hosts` come without `https://` and without a path; `*.example.com` covers every name below.
+`patterns` are regular expressions for what neither covers; bound their repetitions. `match` lists shell
+commands that reach the system, `noMatch` look-alikes that must pass; both are tried and neither is stored.
+Run `system add <file>`, then set the mode: a new system starts at `allow`.
+
+When a call of yours is refused or asked for a system, that is the guard working. Don't reach the system
+another way (a script, another tool, another spelling of the command). Say what you want to run and why. In a
+mode where no question reaches the user, give them the command to run themselves, alone in a code block.
+
 ## A false alarm
 
 When the user says a value was hidden or a call refused wrongly: the guard's message names the rule.
@@ -151,13 +234,14 @@ The settings file is per person and per Claude profile. For more than one person
 - **A team without central management**: the rule files are plain JSON without anything confidential in
   them. Keep them in a shared repository and let each member run `add <rule.json>`.
 - **An organisation**: an administrator writes one file in the format of `privacy-guard.json`, typically with
-  `enabledRules` and `customRules`, puts it on every computer with their device management, and names it in
+  `enabledRules`, `customRules`, `blockedPaths`, `systems` and `customSystems`, puts it on every computer with their device management, and names it in
   the `env` of Claude Code's managed settings:
   `"env": { "PRIVACY_GUARD_ORG_SETTINGS": "C:\\ProgramData\\ClaudeCode\\privacy-guard.org.json" }`.
   An organisation that distributes its own copy of the plugin can instead put the file into the plugin's
   folder as `privacy-guard.org.json`. What that file switches on, a person's own settings cannot switch off;
-  `status` marks those rules "set by the organisation", and `disable` refuses them. A person can still add
-  rules and allowances of their own.
+  `status` marks those rules "set by the organisation", and `disable` refuses them. Its blocked paths cannot
+  be opened here, and a system it sets to `ask` or `deny` can be made stricter but not opened. A person can
+  still add rules, paths, systems and allowances of their own.
 
 To write such a file for an administrator, build and test each rule with `add` on your own profile first, then
 copy the stored rules from `status` into the file's `customRules` (without `match` and `noMatch`).

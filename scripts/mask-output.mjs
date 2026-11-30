@@ -6,16 +6,24 @@
 
 import { hideValues, valueHiding } from './credentials.mjs';
 import { PLACEHOLDER, loadAllow, mask, readHookInput } from './lib.mjs';
+import { dropBlockedLines } from './paths.mjs';
 import { PERSONAL_PLACEHOLDER, SECRET_PLACEHOLDER, TERM_PLACEHOLDER, loadTermLists, maskSecrets, maskTerms } from './sensitive.mjs';
 
 const payload = await readHookInput('mask-output');
 const allow = loadAllow();
 const lists = loadTermLists();
-const hidden = { addresses: 0, secrets: 0, personal: 0, terms: 0, values: 0 };
+const hidden = { addresses: 0, secrets: 0, personal: 0, terms: 0, values: 0, lines: 0 };
+// A search or a listing over a folder above a blocked one: the lines that come from it are left out.
+const searches = payload.tool_name === 'Grep' || payload.tool_name === 'Glob';
 const rules = new Set();
 const values = valueHiding(payload.tool_name, payload.tool_input);
 
 function maskAll(text) {
+  if (searches) {
+    const open = dropBlockedLines(text, payload.tool_input?.path ?? payload.cwd);
+    hidden.lines += open.count;
+    text = open.text;
+  }
   const lines = values ? hideValues(text, values) : { text, count: 0 };
   const secrets = maskSecrets(lines.text);
   const addresses = mask(secrets.text, allow);
@@ -45,16 +53,19 @@ const parts = [
   hidden.personal && `${hidden.personal} personal data value(s) as "${PERSONAL_PLACEHOLDER}"`,
   hidden.terms && `${hidden.terms} confidential term(s) as "${TERM_PLACEHOLDER}"`,
 ].filter(Boolean);
+const left = hidden.lines ? ` ${hidden.lines} line(s) from files and folders the user closed to Claude are left out; do not look for them another way.` : '';
 
-if (parts.length > 0) {
+if (parts.length > 0 || left) {
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {
         hookEventName: 'PostToolUse',
         updatedToolOutput: output,
         additionalContext:
-          `privacy-guard: this output is shown with ${parts.join(', ')}${rules.size ? ` (rule ${[...rules].join(', ')})` : ''}. ` +
-          'The file or source still holds the real values. Never write a placeholder into a file, and do not try to recover what is hidden.',
+          (parts.length > 0
+            ? `privacy-guard: this output is shown with ${parts.join(', ')}${rules.size ? ` (rule ${[...rules].join(', ')})` : ''}. ` +
+              'The file or source still holds the real values. Never write a placeholder into a file, and do not try to recover what is hidden.'
+            : 'privacy-guard:') + left,
       },
     }),
   );

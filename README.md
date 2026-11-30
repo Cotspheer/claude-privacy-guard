@@ -21,6 +21,8 @@ guard your own.
 | Pasted files | An image or document pasted into a message is read before the message is sent. If it holds an address, a secret or a term kept from Claude, the message comes back unsent. |
 | Office files | Word, Excel, PowerPoint and OpenDocument files reach Claude as text from the guard's own reader, with the text of pictures embedded in them and the values hidden. A rule tells Claude to pass images that its own extraction tools produce through the same reader. |
 | Images and PDFs | Before Claude opens one, the guard reads its text on this computer and runs the same rules over it. A file with an address, a secret, personal data or a term kept from Claude is refused, and Claude works from the text with those values hidden. The check is set for all files or apart for images and for PDFs, so that someone who works with screenshots all day can switch it off for images and keep it for documents. You can also be asked before every picture; in a permission mode where no question reaches you (auto, bypass), the picture is refused in place of the question. |
+| Files and folders | Globs of your own (`E:/Clients/**`, `*.kdbx`, `secrets`) close files and folders to Claude: a call that opens, searches, lists or changes one is refused, a shell command that names one too, and a search over a folder above loses the lines that come from it. |
+| Systems | Off until you set it, per system: Kubernetes, Azure, AWS, Google Cloud, databases, monitoring (Grafana, Application Insights and the like), remote shells, and systems of your own. A system is recognised by the program a shell command runs (also inside `bash -c`, `docker exec`, behind `sudo`), by host names, connection strings and MCP tool names. Set to `ask`, you confirm each single call; in a permission mode where no question reaches you, the call is refused. Set to `deny`, it is refused. A rule tells each session not to touch a customer's systems or data without your word. |
 | Commits | A `git commit` whose changes add an address is denied. |
 | The rule | Tells each session why. It comes with the plugin, through a repository, or through an organisation's managed settings, and as a skill for claude.ai, where no hook exists. |
 | Audit | Lists which past sessions and which files hold an address, by mail domain only. |
@@ -68,6 +70,9 @@ you first. The settings live in `~/.claude/privacy-guard.json`; every key is opt
 | `credentialFilesAllowed` | File patterns the credential guard leaves alone, such as `.env.test` or `tests/fixtures/*.pem` |
 | `pictures` | How images and PDFs are handled: `"check"` (default), `"confirm"`, `"strict"` or `"off"`, for all files or per kind: `{ "images": "off", "documents": "check" }` |
 | `picturesAllowed` | Folders whose pictures pass in `"strict"` and `"confirm"` |
+| `blockedPaths` | Globs of files and folders closed to Claude. A name without `/` holds wherever it lies (`secrets`, `*.kdbx`); `**` crosses folders; `~` is the home folder; a folder closes everything below it |
+| `systems` | A mode per system: `{ "kubernetes": "ask", "databases": "deny" }`. `allow` is the default |
+| `customSystems` | Systems of your own: an id and what gives a call away: `commands`, `hosts`, `tools`, `patterns`. The skill writes them |
 
 ```json
 {
@@ -79,7 +84,8 @@ you first. The settings live in `~/.claude/privacy-guard.json`; every key is opt
 
 An organisation lays a second file of the same format under each person's: the file that
 `PRIVACY_GUARD_ORG_SETTINGS` names (set through `env` in managed settings), or `privacy-guard.org.json` in its
-own copy of the plugin. What that file switches on, a person's settings cannot switch off.
+own copy of the plugin. What that file switches on, a person's settings cannot switch off; its blocked paths
+stay blocked, and of two modes for one system the stricter one holds.
 [settings/privacy-guard.org.example.json](settings/privacy-guard.org.example.json) is a starting point.
 
 A new built-in check is one entry in the list in `scripts/rules.mjs`: an id, a pattern and, where there is one, a
@@ -99,6 +105,12 @@ files, and the text read from pictures, PDFs and Office documents.
   by accident, and a command built to get around it will. What a program prints is covered by the output mask.
 - A secret without a known format and without a telling word in front of it passes. In a `.env` file its value
   is hidden all the same, because there every value is.
+- The systems check reads the call, not what a program does once it runs. A script Claude writes can open a
+  database connection without any command the guard knows; a client program under another name passes too.
+  What must hold whatever is tried belongs outside Claude: a command line that is not signed in, a read-only
+  account, no stored password, a kubeconfig without the production cluster.
+- A blocked file's name still shows in a plain listing (`ls`); its content does not. A program Claude writes
+  and runs can read it, and so can a command that reaches it through a variable or a link made earlier.
 - A rule can be wrong about a value. The message names the rule; `allowedValues` or `disabledRules` settle it.
 - A pasted file cannot be replaced by its text, only held back.
 - Text recognition misses small, stylised or handwritten text. On Linux and macOS it needs `pdftotext` and
@@ -119,14 +131,16 @@ files, and the text read from pictures, PDFs and Office documents.
 | `scripts/rules.mjs`, `data/gitleaks-rules.json` | the rules for secrets and personal data, and the rules converted from gitleaks |
 | `scripts/credentials.mjs` | which files hold credentials, and how their values are hidden |
 | `scripts/settings.mjs` | reads `privacy-guard.json` |
+| `scripts/paths.mjs` | files and folders closed to Claude, by glob |
+| `scripts/systems.mjs` | the systems a call can reach, and how a shell command is read for the programs it runs |
 | `scripts/sensitive.mjs` | confidential terms, and which calls leave the computer |
 | `scripts/pictures.mjs`, `office.mjs`, `read-text.ps1`, `extract-text.mjs` | the check of images and PDFs, the reader for Office files, and the text Claude gets in their place |
 | `scripts/*.test.mjs` | the tests: `node --test scripts/*.test.mjs` |
 | `scripts/block-telemetry-hosts.*`, `scripts/telemetry-hosts.txt` | the host block for Windows and for Linux and macOS, and the hosts it covers |
-| `rules/email-address.md`, `rules/documents.md` | the rule, and how Claude reads documents and pictures |
+| `rules/email-address.md`, `rules/documents.md`, `rules/systems.md` | the rule, how Claude reads documents and pictures, and how it treats customer data and other people's systems |
 | `skills/email-address-privacy/` | the rule as a skill, for claude.ai |
 | `skills/audit/` | the audit of sessions and files, and the check of which hosts Claude contacts (`/privacy-guard:audit`) |
-| `skills/rules/` | rules: switch on and off, allow values, add rules of your own, check them (`/privacy-guard:rules`) |
+| `skills/rules/` | rules: switch on and off, allow values, add rules of your own, check them; close files and folders; set systems (`/privacy-guard:rules`) |
 | `skills/terms/` | confidential terms: add, remove, check, share (`/privacy-guard:terms`); [SHARING.md](skills/terms/SHARING.md) explains team lists |
 | `hooks/hooks.json`, `.claude-plugin/` | the plugin, its marketplace entry and its icon |
 | `hooks/register.ts`, `scripts/check-media.mjs` | the hooks module: the account address left out of the context, and the check of pasted files |

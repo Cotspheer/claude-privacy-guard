@@ -443,6 +443,34 @@ If they have files the credential guard should leave alone (a test certificate, 
 values): `node skills/rules/rules.mjs allow file ".env.test"`. That command loosens the guard, so Claude Code
 asks them to confirm it.
 
+### A5d. Files, folders and systems
+
+Two more questions, one at a time.
+
+**Files and folders.** Ask whether there are files or folders on this computer that Claude should never open:
+a folder of client files, a password database, HR or finance documents. Each becomes a glob:
+`node skills/rules/rules.mjs block "E:/Clients/**" "*.kdbx" secrets`. A name without `/` holds wherever it
+lies, `**` crosses folders, `~` is the home folder, and a folder closes everything below it. Tell them what
+this does not cover: a file's name still shows in a plain listing, and a program Claude writes can read the
+file. Opening a path again (`unblock`) asks them first.
+
+**Systems.** Ask whether this computer can reach systems Claude should not touch on its own: a customer's
+database, a production cluster, a cloud subscription, logs with real users' data. Show them the list
+(`node skills/rules/rules.mjs systems`) and run `node skills/rules/rules.mjs system check`, which counts
+from their stored sessions how often each system was reached in the last 30 days. Then set what they choose:
+`node skills/rules/rules.mjs system kubernetes ask`, `system databases deny`, `system all ask`.
+
+- `ask`: they are shown each single call and confirm it. Say this plainly: in the permission modes auto,
+  bypass and "don't ask", no question reaches them, so the call is refused there. Someone who runs sessions in
+  auto mode and uses a local database all day will want `databases` left open, or a system of their own for
+  the one host that matters.
+- `deny`: refused.
+- A system of their own (their Grafana, an internal API): follow `skills/rules/SKILL.md`, section "Systems".
+
+Tell them the limit: the check reads the call. A script Claude writes can connect by itself. What must hold
+whatever is tried is theirs to set outside Claude: sign the command line out or give it a read-only account,
+keep no stored database password, take the production cluster out of the kubeconfig.
+
 ### A6. Confidential terms
 
 Ask whether there are names that must never leave the computer through Claude: clients, matters, projects,
@@ -527,16 +555,17 @@ Ask whether to install into this repository too. On a yes, do section B for it.
 What reaches a cloud session is what is committed and pushed. Work in a branch and leave committing and pushing
 to the person unless they ask you to.
 
-Explain that first, with what will be added to the repository (twelve script files, the rule data, two rule files, three hooks
+Explain that first, with what will be added to the repository (fourteen script files, the rule data, three rule files, three hooks
 in its settings), and ask whether to go ahead. Steps 1 to 3 need no further question. Steps 4, 5 and 7 each end
 in a question of their own; ask them one at a time.
 
-1. Copy these twelve files from `scripts/` into `.claude/hooks/privacy-guard/` of the target repository:
-   `lib.mjs`, `settings.mjs`, `rules.mjs`, `credentials.mjs`, `sensitive.mjs`, `pictures.mjs`, `office.mjs`,
+1. Copy these fourteen files from `scripts/` into `.claude/hooks/privacy-guard/` of the target repository:
+   `lib.mjs`, `settings.mjs`, `rules.mjs`, `paths.mjs`, `systems.mjs`, `credentials.mjs`, `sensitive.mjs`, `pictures.mjs`, `office.mjs`,
    `email-guard.mjs`, `mask-output.mjs`, `prompt-check.mjs`, `extract-text.mjs`, `read-text.ps1`. Copy the
    folder `data/` (the rules converted from gitleaks, with their licences) to
    `.claude/hooks/privacy-guard/data/`.
-2. Copy `rules/email-address.md` and `rules/documents.md` into `.claude/rules/` there. In the copy of
+2. Copy `rules/email-address.md`, `rules/documents.md` and `rules/systems.md` into `.claude/rules/` there.
+   In the copy of `systems.md`, delete the line `{systems}`. In the copy of
    `documents.md`, replace `{extract}` with `.claude/hooks/privacy-guard/extract-text.mjs`, and the line
    `{handling}` with: `- Images and PDFs: open them with your file tool as usual. The guard reads each one
    first; when it refuses one, it tells you, and you work from the reader's text.` and
@@ -772,7 +801,7 @@ End with a short list:
   `claude plugin marketplace remove claude-privacy-guard`.
 - Settings: take the added keys out of `~/.claude/settings.json`.
 - Host block: the person runs the script again with `-Remove` or `--remove`.
-- Repository: delete `.claude/hooks/privacy-guard/` and `.claude/rules/email-address.md`, and take the hooks
+- Repository: delete `.claude/hooks/privacy-guard/`, `.claude/rules/email-address.md`, `documents.md` and `systems.md` there, and take the hooks
   out of `.claude/settings.json`.
 - Organisation: the Owner removes the entries from the managed settings and the provisioned skill.
 - claude.ai: delete the skill under Customize, Skills, the memory entry under "Your memory", and the text from

@@ -10,5 +10,14 @@
       "description": "matter numbers: M, a year, five digits"
     }
   ],
-  "allowedValues": ["CH93 0076 2011 6238 5295 7"]
+  "allowedValues": ["CH93 0076 2011 6238 5295 7"],
+  "blockedPaths": ["**/hr/**", "*.kdbx"],
+  "systems": { "kubernetes": "ask", "databases": "ask" },
+  "customSystems": [
+    {
+      "id": "grafana",
+      "description": "the company's Grafana",
+      "hosts": ["grafana.example.com"]
+    }
+  ]
 }

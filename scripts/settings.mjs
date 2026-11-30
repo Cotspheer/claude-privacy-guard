@@ -11,11 +11,16 @@
 //   allowedValues            exact values no rule reports, such as a documented example key
 //   allowedPatterns          regular expressions; a value one of them matches whole is not reported
 //   customRules              rules of the person's own, see rules.mjs
+//   blockedPaths             globs of files and folders Claude does not open, search or change, see paths.mjs
+//   systems                  a mode per system, see systems.mjs: { "kubernetes": "ask", "databases": "deny" }
+//                            ("allow": the default, "ask": the person confirms each call, "deny": refused)
+//   customSystems            systems of the person's own: { id, description, commands, hosts, tools, patterns }
 //
 // An organisation can lay a second file under the person's own: the file PRIVACY_GUARD_ORG_SETTINGS names
 // (set through the `env` of managed settings), or privacy-guard.org.json in the plugin's folder (an
 // organisation's own copy of the plugin). Its rules are added to the person's, and what it switches on, the
-// person's file cannot switch off.
+// person's file cannot switch off. Its blocked paths and systems are added too, and of two modes for one system
+// the stricter one holds.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -45,6 +50,12 @@ function read(file) {
 const list = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string' && item) : typeof value === 'string' && value ? [value] : []);
 const rules = (value) => (Array.isArray(value) ? value.filter((rule) => rule && typeof rule === 'object' && typeof rule.id === 'string' && typeof rule.pattern === 'string') : []);
 
+const systems = (value) => (Array.isArray(value) ? value.filter((system) => system && typeof system === 'object' && typeof system.id === 'string' && system.id) : []);
+const modes = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value).filter(([, mode]) => SYSTEM_MODES.includes(mode)) : []);
+
+/** From the loosest to the strictest. */
+export const SYSTEM_MODES = ['allow', 'ask', 'deny'];
+
 const PICTURE_MODES = ['check', 'confirm', 'strict', 'off'];
 
 /** The mode for one kind of file: the organisation's word first, then the person's, then "check". */
@@ -67,6 +78,10 @@ export function loadSettings() {
   // What the organisation switches on stays on: its rules and the rules it enables.
   const locked = new Set([...list(org.enabledRules), ...taken]);
   const pick = (key, values, fallback) => [org[key], own[key]].find((value) => values.includes(value)) ?? fallback;
+  const orgSystems = systems(org.customSystems);
+  const takenSystems = new Set(orgSystems.map((system) => system.id));
+  const systemModes = Object.fromEntries(modes(org.systems));
+  for (const [id, mode] of modes(own.systems)) if (SYSTEM_MODES.indexOf(mode) > SYSTEM_MODES.indexOf(systemModes[id] ?? 'allow')) systemModes[id] = mode;
   cached = {
     pictures: { images: pictureMode('images', org, own), documents: pictureMode('documents', org, own) },
     picturesAllowed: [...list(org.picturesAllowed), ...list(own.picturesAllowed)],
@@ -77,6 +92,12 @@ export function loadSettings() {
     allowedValues: [...list(org.allowedValues), ...list(own.allowedValues)],
     allowedPatterns: [...list(org.allowedPatterns), ...list(own.allowedPatterns)],
     customRules: [...orgRules, ...rules(own.customRules).filter((rule) => !taken.has(rule.id))],
+    blockedPaths: [...list(org.blockedPaths), ...list(own.blockedPaths)],
+    orgBlockedPaths: list(org.blockedPaths),
+    systems: systemModes,
+    orgSystems: Object.fromEntries(modes(org.systems)),
+    customSystems: [...orgSystems, ...systems(own.customSystems).filter((system) => !takenSystems.has(system.id))],
+    orgSystemIds: takenSystems,
     locked,
   };
   return cached;
