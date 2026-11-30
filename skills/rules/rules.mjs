@@ -112,6 +112,7 @@ function status() {
   const guarded = allSystems().filter((item) => modeOf(item.id) !== 'allow');
   console.log(`Systems: ${guarded.map((item) => `${item.id} (${modeOf(item.id)})`).join(', ') || 'none set, every one is open'} (all of them: systems)`);
   console.log(`Feedback tool (SendFeedback): ${settings.feedbackTool === 'allow' ? 'open' : 'closed'}${settings.orgFeedbackTool ? '  (set by the organisation)' : ''}`);
+  console.log(claudeFeedback());
   if (args.includes('--allowed')) {
     for (const value of settings.allowedValues) console.log(`  value    ${value}`);
     for (const value of settings.allowedPatterns) console.log(`  pattern  ${value}`);
@@ -149,6 +150,23 @@ function disable() {
   const needOff = args.filter((id) => !rules.get(id).optIn || stillOn.has('personal'));
   if (needOff.length) change('disabledRules', needOff, true);
   console.log(`Off: ${args.join(', ')}. ${restart}`);
+}
+
+/** Whether Claude Code's own settings switch off the /feedback command and the drafts Claude writes. */
+function claudeFeedback() {
+  const file = join(configDir(), 'settings.json');
+  let settings = {};
+  try {
+    settings = JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    // No settings file, or one that cannot be read: nothing is switched off there.
+  }
+  const env = { ...process.env, ...(settings.env ?? {}) };
+  const isOn = (name) => env[name] !== undefined && !['', '0', 'false'].includes(String(env[name]).toLowerCase());
+  const command = ['DISABLE_FEEDBACK_COMMAND', 'DISABLE_BUG_COMMAND', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'].some(isOn);
+  const drafts = settings.feedbackDrafts === 'off';
+  const missing = [command ? '' : '"DISABLE_FEEDBACK_COMMAND": "1" under "env"', drafts ? '' : '"feedbackDrafts": "off"'].filter(Boolean);
+  return `Claude Code's own switches (${file}): /feedback command ${command ? 'off' : 'ON'}, feedback drafts ${drafts ? 'off' : 'ON'}${missing.length ? `. To switch off there: ${missing.join(' and ')}` : ''}`;
 }
 
 /** Opens or closes Claude Code's SendFeedback tool. */

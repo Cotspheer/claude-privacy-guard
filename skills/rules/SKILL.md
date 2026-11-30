@@ -226,7 +226,8 @@ runs without a question to the user, the draft is queued on the computer, and a 
 report, tell them how to open the tool.
 
 Claude Code's own switch takes the tool away altogether: `"feedbackDrafts": "off"` in `settings.json`. The
-guard's telemetry settings files carry it.
+guard's telemetry settings files carry it, next to `DISABLE_FEEDBACK_COMMAND`, which takes the `/feedback`
+command away. `status` says whether the profile's `settings.json` has both, and names what is missing.
 
 ## A false alarm
 

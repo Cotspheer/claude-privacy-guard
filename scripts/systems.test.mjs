@@ -49,6 +49,9 @@ test('the feedback tool is refused until the person opens it, and an organisatio
   assert.equal(closed.guard('SendFeedback', { title: 'x', description: 'y' }).decision, 'deny');
   assert.equal(closed.guard('SendMessage', { to: 'x', message: 'y' }).decision, undefined);
   assert.match(closed.run('status').out, /Feedback tool \(SendFeedback\): closed/);
+  assert.match(closed.run('status').out, /feedback drafts ON\. To switch off there: .*"feedbackDrafts": "off"/);
+  writeFileSync(join(closed.dir, 'settings.json'), JSON.stringify({ env: { DISABLE_FEEDBACK_COMMAND: '1' }, feedbackDrafts: 'off' }));
+  assert.match(closed.run('status').out, /\/feedback command off, feedback drafts off$/m);
   // Opening it is the person's to confirm.
   assert.equal(closed.guard('Bash', { command: 'node skills/rules/rules.mjs feedback allow' }).decision, 'ask');
   assert.equal(closed.guard('Bash', { command: 'node skills/rules/rules.mjs feedback allow' }, 'auto').decision, 'deny');
