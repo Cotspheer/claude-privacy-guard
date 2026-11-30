@@ -23,10 +23,11 @@ guard your own.
 | Images and PDFs | Before Claude opens one, the guard reads its text on this computer and runs the same rules over it. A file with an address, a secret, personal data or a term kept from Claude is refused, and Claude works from the text with those values hidden. The check is set for all files or apart for images and for PDFs, so that someone who works with screenshots all day can switch it off for images and keep it for documents. You can also be asked before every picture; in a permission mode where no question reaches you (auto, bypass), the picture is refused in place of the question. |
 | Files and folders | Globs of your own (`E:/Clients/**`, `*.kdbx`, `secrets`) close files and folders to Claude: a call that opens, searches, lists or changes one is refused, a shell command that names one too, and a search over a folder above loses the lines that come from it. |
 | Systems | Off until you set it, per system: Kubernetes, Azure, AWS, Google Cloud, databases, monitoring (Grafana, Application Insights and the like), remote shells, and systems of your own. A system is recognised by the program a shell command runs (also inside `bash -c`, `docker exec`, behind `sudo`), by host names, connection strings and MCP tool names. Set to `ask`, you confirm each single call; in a permission mode where no question reaches you, the call is refused. Set to `deny`, it is refused. A rule tells each session not to touch a customer's systems or data without your word. |
+| Feedback tool | Claude Code's `SendFeedback` tool, with which Claude drafts a feedback report to Anthropic on its own, is refused. Such a report can carry the session's transcript. `node rules.mjs feedback allow` opens it. |
 | Commits | A `git commit` whose changes add an address is denied. |
 | The rule | Tells each session why. It comes with the plugin, through a repository, or through an organisation's managed settings, and as a skill for claude.ai, where no hook exists. |
 | Audit | Lists which past sessions and which files hold an address, by mail domain only. |
-| Settings | Three levels switch off Claude Code's error reports, feedback command and survey, then usage metrics, then auto-updates; INSTALL.md says what each level costs. There is also a host block for the telemetry-only hosts, and a few hardening settings. |
+| Settings | Three levels switch off Claude Code's error reports, feedback command, feedback drafts and survey, then usage metrics, then auto-updates; INSTALL.md says what each level costs. There is also a host block for the telemetry-only hosts, and a few hardening settings. |
 
 ## Install
 
@@ -72,6 +73,7 @@ you first. The settings live in `~/.claude/privacy-guard.json`; every key is opt
 | `picturesAllowed` | Folders whose pictures pass in `"strict"` and `"confirm"` |
 | `blockedPaths` | Globs of files and folders closed to Claude. A name without `/` holds wherever it lies (`secrets`, `*.kdbx`); `**` crosses folders; `~` is the home folder; a folder closes everything below it |
 | `systems` | A mode per system: `{ "kubernetes": "ask", "databases": "deny" }`. `allow` is the default |
+| `feedbackTool` | `"allow"` lets Claude use the `SendFeedback` tool. `"deny"` is the default |
 | `customSystems` | Systems of your own: an id and what gives a call away: `commands`, `hosts`, `tools`, `patterns`. The skill writes them |
 
 ```json

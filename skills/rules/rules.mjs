@@ -16,6 +16,7 @@
 //   node rules.mjs system add <system.json>        a system of your own; system remove <id>
 //   node rules.mjs system test "<command>"         which systems a shell command reaches
 //   node rules.mjs system check [--days 30] [<id>...]    how often the stored sessions reached each system
+//   node rules.mjs feedback allow|deny             whether Claude may draft feedback reports (the SendFeedback tool)
 //   node rules.mjs add <rule.json>                 a rule of your own, see below
 //   node rules.mjs remove <id>...                  take a rule of your own out
 //   node rules.mjs test [<text>...]                which rules find something in this text (no text: standard input)
@@ -110,6 +111,7 @@ function status() {
   console.log(`Files and folders closed to Claude: ${settings.blockedPaths.join(', ') || 'none'}`);
   const guarded = allSystems().filter((item) => modeOf(item.id) !== 'allow');
   console.log(`Systems: ${guarded.map((item) => `${item.id} (${modeOf(item.id)})`).join(', ') || 'none set, every one is open'} (all of them: systems)`);
+  console.log(`Feedback tool (SendFeedback): ${settings.feedbackTool === 'allow' ? 'open' : 'closed'}${settings.orgFeedbackTool ? '  (set by the organisation)' : ''}`);
   if (args.includes('--allowed')) {
     for (const value of settings.allowedValues) console.log(`  value    ${value}`);
     for (const value of settings.allowedPatterns) console.log(`  pattern  ${value}`);
@@ -147,6 +149,18 @@ function disable() {
   const needOff = args.filter((id) => !rules.get(id).optIn || stillOn.has('personal'));
   if (needOff.length) change('disabledRules', needOff, true);
   console.log(`Off: ${args.join(', ')}. ${restart}`);
+}
+
+/** Opens or closes Claude Code's SendFeedback tool. */
+function feedback() {
+  const mode = args[0];
+  if (mode !== 'allow' && mode !== 'deny') fail('Use: feedback allow|deny');
+  if (mode === 'allow' && loadSettings().orgFeedbackTool) fail("The organisation's settings close the feedback tool; that cannot be changed here.");
+  const settings = own();
+  if (mode === 'allow') settings.feedbackTool = 'allow';
+  else delete settings.feedbackTool;
+  save(settings);
+  console.log(mode === 'allow' ? `The SendFeedback tool is open: Claude may queue feedback reports to Anthropic. ${restart}` : `The SendFeedback tool is closed. ${restart}`);
 }
 
 const ALLOW_KEYS = { value: 'allowedValues', pattern: 'allowedPatterns', file: 'credentialFilesAllowed', folder: 'picturesAllowed' };
@@ -538,6 +552,6 @@ async function systemCheck() {
   }
 }
 
-const commands = { status, list, pictures, block: () => block(true), unblock: () => block(false), systems, system, enable, disable, allow: () => allow(true), unallow: () => allow(false), add, remove, test, check };
+const commands = { status, list, pictures, feedback, block: () => block(true), unblock: () => block(false), systems, system, enable, disable, allow: () => allow(true), unallow: () => allow(false), add, remove, test, check };
 if (!commands[command]) fail(`Commands: ${Object.keys(commands).join(', ')}. Checks a rule of your own can name: ${Object.keys(CHECKS).join(', ')}. See the top of this file.`);
 await commands[command]();

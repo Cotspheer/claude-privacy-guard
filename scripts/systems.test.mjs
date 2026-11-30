@@ -44,6 +44,26 @@ function profile(settings, org) {
   return { dir, project, run, hook, guard, stored: () => JSON.parse(readFileSync(file, 'utf8')) };
 }
 
+test('the feedback tool is refused until the person opens it, and an organisation can keep it closed', () => {
+  const closed = profile();
+  assert.equal(closed.guard('SendFeedback', { title: 'x', description: 'y' }).decision, 'deny');
+  assert.equal(closed.guard('SendMessage', { to: 'x', message: 'y' }).decision, undefined);
+  assert.match(closed.run('status').out, /Feedback tool \(SendFeedback\): closed/);
+  // Opening it is the person's to confirm.
+  assert.equal(closed.guard('Bash', { command: 'node skills/rules/rules.mjs feedback allow' }).decision, 'ask');
+  assert.equal(closed.guard('Bash', { command: 'node skills/rules/rules.mjs feedback allow' }, 'auto').decision, 'deny');
+  assert.equal(closed.guard('Bash', { command: 'node skills/rules/rules.mjs feedback deny' }).decision, undefined);
+  assert.ok(closed.run('feedback', 'allow').ok);
+  assert.equal(closed.stored().feedbackTool, 'allow');
+  assert.equal(closed.guard('SendFeedback', { title: 'x' }).decision, undefined);
+  assert.ok(closed.run('feedback', 'deny').ok);
+  assert.equal(closed.guard('SendFeedback', { title: 'x' }).decision, 'deny');
+
+  const org = profile({ feedbackTool: 'allow' }, { feedbackTool: 'deny' });
+  assert.equal(org.guard('SendFeedback', { title: 'x' }).decision, 'deny');
+  assert.ok(!org.run('feedback', 'allow').ok);
+});
+
 test('a glob names a file or folder anywhere, a run of folders, or a place on the computer', () => {
   const blocks = (glob, path) => globToRegExp(glob).test(path.toLowerCase());
   assert.ok(blocks('secrets', 'e:/work/app/secrets'));

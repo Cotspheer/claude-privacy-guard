@@ -18,7 +18,7 @@ import { PLACEHOLDER, countBlocked, loadAllow, readHookInput } from './lib.mjs';
 import { isOffice } from './office.mjs';
 import { blockedBy, blockedInCommand } from './paths.mjs';
 import { closeGaps, extractScript, isPicture, pictureSettings, textOf } from './pictures.mjs';
-import { cannotAsk, orgSettingsFile, settingsFile } from './settings.mjs';
+import { cannotAsk, loadSettings, orgSettingsFile, settingsFile } from './settings.mjs';
 import { systemDecision } from './systems.mjs';
 import { PERSONAL_PLACEHOLDER, SECRET_PLACEHOLDER, TERM_PLACEHOLDER, findingsIn, isOutbound, loadTermLists, maskSecrets, maskTerms } from './sensitive.mjs';
 
@@ -245,6 +245,18 @@ function blockedReason(payload) {
 }
 
 /**
+ * The reason to refuse Claude Code's SendFeedback tool, or undefined. The tool runs without a question to the
+ * person and queues a report to Anthropic; a report sent from the queue can carry the session's transcript.
+ */
+function feedbackReason(payload) {
+  if (!/^SendFeedback$/i.test(payload.tool_name ?? '') || loadSettings().feedbackTool === 'allow') return undefined;
+  return (
+    'privacy-guard: the SendFeedback tool is closed. It queues a feedback report to Anthropic, and a report sent from that queue can carry the transcript of this session. ' +
+    'Do not call it again in this session, and do not send feedback another way. If the user asks for a report, they can open the tool with the rules skill ("feedback allow").'
+  );
+}
+
+/**
  * A change to the guard's own settings is the person's to confirm: a rule switched off or a file allowed there
  * opens what the guard closes. Where no question reaches them, the change is refused.
  */
@@ -269,10 +281,10 @@ function settingsDecision(payload) {
   const writes = ((tool === 'Write' || tool === 'Edit') && isGuarded(input.file_path ?? '')) || ((tool === 'Bash' || tool === 'PowerShell') && named(input.command) && /(?:>|\bset-content\b|\bout-file\b|\btee\b|\bsed\b|\bmv\b|\bcp\b|\bmove-item\b|\bcopy-item\b|\brm\b|\bremove-item\b|writeFile)/i.test(asText(input.command)));
   // The rules skill's script is the way to change the settings. What tightens the guard (enable, add) runs;
   // what loosens it (a rule off, a value or a file allowed, a rule taken out) is the person's to confirm.
-  const loosens = (tool === 'Bash' || tool === 'PowerShell') && /\brules\.mjs["']?\s+(?:(?:disable|allow|remove|pictures|unblock)\b|system\s+(?:remove\b|\S+\s+allow\b))/.test(asText(input.command));
+  const loosens = (tool === 'Bash' || tool === 'PowerShell') && /\brules\.mjs["']?\s+(?:(?:disable|allow|remove|pictures|unblock)\b|system\s+(?:remove\b|\S+\s+allow\b)|feedback\s+allow\b)/.test(asText(input.command));
   if (!writes && !loosens) return undefined;
   const what = loosens
-    ? 'privacy-guard: this call loosens the guard: it switches a rule off, allows a value, a file or a folder, takes a rule out, changes how pictures are handled, opens a blocked file or folder again, or opens a system.'
+    ? 'privacy-guard: this call loosens the guard: it switches a rule off, allows a value, a file or a folder, takes a rule out, changes how pictures are handled, opens a blocked file or folder again, opens a system, or opens the feedback tool.'
     : "privacy-guard: this call changes the guard's settings (privacy-guard.json), where rules are switched off and files are allowed.";
   if (cannotAsk(payload.permission_mode)) {
     return { deny: `${what} The person has to confirm that, and this session runs in the permission mode "${payload.permission_mode}", where a question does not reach them. Show them the change and let them make it.` };
@@ -281,7 +293,7 @@ function settingsDecision(payload) {
 }
 
 const payload = await readHookInput('email-guard');
-const reason = reasonToDeny(payload) ?? keyFileReason(payload) ?? blockedReason(payload);
+const reason = feedbackReason(payload) ?? reasonToDeny(payload) ?? keyFileReason(payload) ?? blockedReason(payload);
 if (reason) deny(reason);
 else {
   // A refusal goes before a question.

@@ -21,5 +21,6 @@
     "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1"
   },
   "feedbackSurveyRate": 0,
+  "feedbackDrafts": "off",
   "claudeMd": "REPLACE with the text of rules/email-address.md"
 }

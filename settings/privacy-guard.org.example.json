@@ -13,6 +13,7 @@
   "allowedValues": ["CH93 0076 2011 6238 5295 7"],
   "blockedPaths": ["**/hr/**", "*.kdbx"],
   "systems": { "kubernetes": "ask", "databases": "ask" },
+  "feedbackTool": "deny",
   "customSystems": [
     {
       "id": "grafana",

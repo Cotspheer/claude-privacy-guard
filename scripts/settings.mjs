@@ -15,12 +15,14 @@
 //   systems                  a mode per system, see systems.mjs: { "kubernetes": "ask", "databases": "deny" }
 //                            ("allow": the default, "ask": the person confirms each call, "deny": refused)
 //   customSystems            systems of the person's own: { id, description, commands, hosts, tools, patterns }
+//   feedbackTool             "deny" | "allow"                             Claude Code's SendFeedback tool, with
+//                            which Claude drafts a feedback report to Anthropic; "deny" is the default
 //
 // An organisation can lay a second file under the person's own: the file PRIVACY_GUARD_ORG_SETTINGS names
 // (set through the `env` of managed settings), or privacy-guard.org.json in the plugin's folder (an
 // organisation's own copy of the plugin). Its rules are added to the person's, and what it switches on, the
 // person's file cannot switch off. Its blocked paths and systems are added too, and of two modes for one system
-// the stricter one holds.
+// the stricter one holds. The feedback tool stays closed when either file closes it.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -98,6 +100,8 @@ export function loadSettings() {
     orgSystems: Object.fromEntries(modes(org.systems)),
     customSystems: [...orgSystems, ...systems(own.customSystems).filter((system) => !takenSystems.has(system.id))],
     orgSystemIds: takenSystems,
+    feedbackTool: org.feedbackTool !== 'deny' && own.feedbackTool !== 'deny' && [org.feedbackTool, own.feedbackTool].includes('allow') ? 'allow' : 'deny',
+    orgFeedbackTool: org.feedbackTool === 'deny',
     locked,
   };
   return cached;

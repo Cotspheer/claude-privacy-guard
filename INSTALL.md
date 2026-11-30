@@ -245,7 +245,8 @@ someone who uses Remote Control.
 **Level 1, light** (`settings/telemetry-off.light.json`)
 
 - Switches off error reports (`DISABLE_ERROR_REPORTING`; they are on by default for a personal subscription),
-  the `/feedback` command and the session survey.
+  the `/feedback` command, the feedback drafts Claude writes on its own (`"feedbackDrafts": "off"`, the
+  `SendFeedback` tool) and the session survey.
 - Costs nothing else. Usage metrics are still sent; the host block in A4 stops the part of them that goes to
   the logging service.
 

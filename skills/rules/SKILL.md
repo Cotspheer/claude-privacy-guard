@@ -28,14 +28,15 @@ Do not edit that file yourself.
 | A system of the user's own | `node rules.mjs system add <system.json>`, `system remove <id>` |
 | Which systems a command reaches | `node rules.mjs system test "<command>"` |
 | How often each system was reached | `node rules.mjs system check` |
+| Let Claude draft feedback reports, or not | `node rules.mjs feedback allow`, `feedback deny` (the default) |
 | A rule of the user's own | `node rules.mjs add <rule.json>` |
 | Take such a rule out | `node rules.mjs remove <id>` |
 | Which rules find something in a text | `node rules.mjs test "<text>"` |
 | Would a rule get in the way | `node rules.mjs check <id>` |
 
-What tightens the guard runs at once: `enable`, `add`, `block`, `system <id> ask` or `deny`, `system add`.
+What tightens the guard runs at once: `enable`, `add`, `block`, `system <id> ask` or `deny`, `system add`, `feedback deny`.
 What loosens it brings up a question to the user, by design: `disable`, `allow`, `remove`, `pictures`,
-`unblock`, `system <id> allow`, `system remove`. Say before you run one of those what it does and why; in a permission mode
+`unblock`, `system <id> allow`, `system remove`, `feedback allow`. Say before you run one of those what it does and why; in a permission mode
 where no question reaches the user it is refused, and then you give them the command to run themselves, in a
 message of its own with the command alone in a code block.
 
@@ -215,6 +216,17 @@ Run `system add <file>`, then set the mode: a new system starts at `allow`.
 When a call of yours is refused or asked for a system, that is the guard working. Don't reach the system
 another way (a script, another tool, another spelling of the command). Say what you want to run and why. In a
 mode where no question reaches the user, give them the command to run themselves, alone in a code block.
+
+## The feedback tool
+
+Claude Code has a tool, `SendFeedback`, with which Claude drafts a feedback report to Anthropic on its own. It
+runs without a question to the user, the draft is queued on the computer, and a report sent from the queue
+(`/feedback`) can carry the session's transcript. The guard refuses the tool unless the user opened it with
+`feedback allow`. When a call of yours is refused, don't draft feedback another way; if the user asked for a
+report, tell them how to open the tool.
+
+Claude Code's own switch takes the tool away altogether: `"feedbackDrafts": "off"` in `settings.json`. The
+guard's telemetry settings files carry it.
 
 ## A false alarm
 
