@@ -3,6 +3,8 @@
 // and the user's confidential terms when their terms file says "mode: everywhere". The output of a call that
 // reads a file of NAME=value lines (.env) or lists the environment is shown with the values hidden.
 // What Claude never sees, it cannot pass on. The tool has already run; files and programs are untouched.
+// The bytes of a picture or a PDF are left as they are: they hold no text to hide, and a placeholder written
+// into them makes the file unreadable for the model. What stands in a picture is the picture check's matter.
 
 import { hideValues, valueHiding } from './credentials.mjs';
 import { PLACEHOLDER, loadAllow, mask, readHookInput } from './lib.mjs';
@@ -37,11 +39,29 @@ function maskAll(text) {
   return confidential.text;
 }
 
+/** How a JPEG, PNG, GIF, WebP or PDF file begins. */
+const MEDIA_START = [/^\xff\xd8\xff/, /^\x89PNG\r\n\x1a\n/, /^GIF8[79]a/, /^RIFF[\s\S]{4}WEBP/, /^%PDF-/];
+
+/** Whether a string is the base64 of a picture or a PDF: base64 from end to end, and the file's first bytes. */
+function isMediaBytes(text) {
+  if (text.length < 64 || !/^[A-Za-z0-9+/\r\n]+={0,2}\s*$/.test(text)) return false;
+  const start = Buffer.from(text.slice(0, 32), 'base64').toString('latin1');
+  return MEDIA_START.some((pattern) => pattern.test(start));
+}
+
+/** Whether an object is how a tool hands over a picture or a PDF: it names an image or PDF type. */
+function isMedia(value) {
+  return [value.type, value.media_type, value.mediaType, value.mimeType].some((type) => typeof type === 'string' && /^(?:image|document|base64|image\/[\w.+-]+|application\/pdf)$/i.test(type));
+}
+
 /** The same value with every string in it masked. The shape stays as the tool produced it. */
 function walk(value) {
   if (typeof value === 'string') return maskAll(value);
   if (Array.isArray(value)) return value.map(walk);
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, walk(item)]));
+  if (value && typeof value === 'object') {
+    const media = isMedia(value);
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, media && typeof item === 'string' && (key === 'base64' || key === 'data') && isMediaBytes(item) ? item : walk(item)]));
+  }
   return value;
 }
 

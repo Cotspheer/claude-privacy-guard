@@ -51,6 +51,22 @@ test('mask-output reaches nested values, as a file read or an MCP result has the
   assert.equal(out.file.numLines, 1);
 });
 
+test('mask-output leaves the bytes of a picture alone and still masks what is text', () => {
+  // A run in a picture's base64 that looks like a key: a placeholder in its place would break the picture.
+  const own = { PRIVACY_GUARD_SETTINGS_FILE: join(dirname(emptyAllow), 'none.json') };
+  const keyLike = ['AI', 'za'].join('') + 'Sy'.padEnd(35, 'b');
+  const jpeg = `/9j/${'A'.repeat(60)}+${keyLike}/${'A'.repeat(60)}`;
+  assert.equal(run('mask-output.mjs', { tool_name: 'Read', tool_response: { type: 'image', file: { base64: jpeg, type: 'image/jpeg', originalSize: 120 } } }, own).stdout, '');
+  assert.equal(run('mask-output.mjs', { tool_name: 'mcp__x__shot', tool_response: [{ type: 'image', data: jpeg, mimeType: 'image/jpeg' }] }, own).stdout, '');
+  assert.equal(run('mask-output.mjs', { tool_name: 'mcp__x__shot', tool_response: [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: jpeg } }] }, own).stdout, '');
+  // The same run as text, or under a picture's name without a picture's bytes, is hidden.
+  assert.ok(run('mask-output.mjs', { tool_name: 'Bash', tool_response: { stdout: jpeg, stderr: '' } }, own).json);
+  assert.ok(run('mask-output.mjs', { tool_name: 'Read', tool_response: { type: 'image', file: { base64: `${'A'.repeat(64)}+${keyLike}/AAA`, type: 'image/jpeg' } } }, own).json);
+  const mixed = run('mask-output.mjs', { tool_name: 'mcp__x__shot', tool_response: [{ type: 'image', data: jpeg, mimeType: 'image/jpeg' }, { type: 'text', text: `from ${private1}` }] }, own).json.hookSpecificOutput.updatedToolOutput;
+  assert.equal(mixed[0].data, jpeg);
+  assert.ok(mixed[1].text.includes(placeholder));
+});
+
 test('mask-output says nothing when there is nothing to hide', () => {
   assert.equal(run('mask-output.mjs', { tool_name: 'Bash', tool_response: { stdout: 'plain text, a retina image logo@2x.png', stderr: '' } }).stdout, '');
   assert.equal(run('mask-output.mjs', { tool_name: 'Bash', tool_response: 'x'.repeat(400000) }).stdout, '');
