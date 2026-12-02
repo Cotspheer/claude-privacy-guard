@@ -64,6 +64,7 @@ you first. The settings live in `~/.claude/privacy-guard.json`; every key is opt
 |---|---|
 | `enabledRules` | Switches on rules that are off by default: `iban`, `ch-ahv-number`, `payment-card`, `phone-number`, `us-ssn`, or `personal` for all five |
 | `disabledRules` | Switches a rule off by its id |
+| `pausedRules` | Rules switched off until a time, for a step that needs a hidden value: `{ "json-web-token": "2026-12-02T10:15:00.000Z" }`. The skill writes them (`pause`, `resume`); after the time the rule is on again |
 | `allowedValues` | Exact values no rule reports, such as a documented example key |
 | `allowedPatterns` | Regular expressions; a value one of them matches whole is not reported |
 | `customRules` | Rules of your own: an id, a kind, a pattern and optionally a checksum (`luhn`, `iban`, `ean13`). Data, no code. The skill writes them |

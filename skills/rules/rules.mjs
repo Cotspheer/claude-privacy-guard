@@ -6,6 +6,8 @@
 //   node rules.mjs list [<part of an id>]          every rule's id
 //   node rules.mjs enable  <id>...                 switch on rules that are off by default ("personal": all five)
 //   node rules.mjs disable <id>...                 switch a rule off
+//   node rules.mjs pause <id>... [--minutes 15]    switch a rule off for a step; it is on again by itself
+//   node rules.mjs resume [<id>...]                end a pause now (no id: every pause)
 //   node rules.mjs allow   value|pattern|file <entry>...     what no rule reports, or files the credential guard leaves alone
 //   node rules.mjs unallow value|pattern|file <entry>...
 //   node rules.mjs pictures [images|documents] check|confirm|strict|off     how images and PDFs are handled
@@ -103,7 +105,9 @@ function status() {
     }
     console.log(`  ${off.has(spec.id) ? 'off' : 'ON '}  ${spec.id} (${spec.kind})${spec.description ? `: ${spec.description}` : ''}${settings.locked.has(spec.id) ? '  (set by the organisation)' : ''}${problem}`);
   }
-  const switchedOff = [...off].filter((id) => !PERSONAL_IDS.includes(id));
+  const paused = Object.entries(settings.pausedRules);
+  if (paused.length) console.log(`\nPaused, on again by themselves: ${paused.map(([id, until]) => `${id} (until ${clock(until)})`).join(', ')}`);
+  const switchedOff = [...off].filter((id) => !PERSONAL_IDS.includes(id) && !(id in settings.pausedRules));
   console.log(`\nSwitched off: ${switchedOff.join(', ') || 'none'}`);
   console.log(`Allowed values: ${settings.allowedValues.length}, allowed patterns: ${settings.allowedPatterns.length} (shown by: status --allowed)`);
   console.log(`Credential files: ${settings.credentialFiles}; left alone: ${settings.credentialFilesAllowed.join(', ') || 'none'}`);
@@ -131,9 +135,54 @@ function enable() {
   const rules = known();
   for (const id of args) if (id !== 'personal' && !rules.has(id)) fail(`There is no rule "${id}". See: list`);
   change('disabledRules', args, false);
+  const settings = own();
+  const pauses = runningPauses(settings);
+  if (args.some((id) => id in pauses)) savePauses(settings, Object.fromEntries(Object.entries(pauses).filter(([id]) => !args.includes(id))));
   const optIn = args.filter((id) => id === 'personal' || rules.get(id).optIn);
   if (optIn.length) change('enabledRules', optIn, true);
   console.log(`On: ${args.join(', ')}. ${restart}`);
+}
+
+const clock = (until) => new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+/** The pauses that still run, as the person's file has them. */
+function runningPauses(settings) {
+  const pauses = settings.pausedRules && typeof settings.pausedRules === 'object' && !Array.isArray(settings.pausedRules) ? settings.pausedRules : {};
+  return Object.fromEntries(Object.entries(pauses).filter(([, until]) => typeof until === 'string' && Date.parse(until) > Date.now()));
+}
+
+/** Writes the pauses back; a file without one loses the key. */
+function savePauses(settings, pauses) {
+  if (Object.keys(pauses).length) settings.pausedRules = pauses;
+  else delete settings.pausedRules;
+  save(settings);
+}
+
+/** Switches rules off for a step. They are on again when the time is up, without anyone's doing. */
+function pause() {
+  const minutes = Number(option('--minutes') ?? 15);
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 240) fail('--minutes takes a whole number from 1 to 240.');
+  if (args.length === 0) fail('Name the rules to pause, for example: pause json-web-token --minutes 15');
+  const rules = known();
+  const loaded = loadSettings();
+  for (const id of args) {
+    if (!rules.has(id)) fail(`There is no rule "${id}". See: list`);
+    if (loaded.locked.has(id) || (loaded.locked.has('personal') && PERSONAL_IDS.includes(id))) fail(`"${id}" is switched on by the organisation's settings and cannot be paused here.`);
+  }
+  const settings = own();
+  const until = new Date(Date.now() + minutes * 60000).toISOString();
+  savePauses(settings, { ...runningPauses(settings), ...Object.fromEntries(args.map((id) => [id, until])) });
+  console.log(`Paused until ${clock(until)} (${minutes} min): ${args.join(', ')}. Until then such values reach Claude as they are. The rules switch themselves back on; sooner with: resume ${args.join(' ')}`);
+}
+
+/** Ends pauses now: the named ones, or all. */
+function resume() {
+  const settings = own();
+  const pauses = runningPauses(settings);
+  const ended = Object.keys(pauses).filter((id) => args.length === 0 || args.includes(id));
+  for (const id of ended) delete pauses[id];
+  savePauses(settings, pauses);
+  console.log(ended.length ? `On again: ${ended.join(', ')}. ${restart}` : 'No pause was running.');
 }
 
 function disable() {
@@ -570,6 +619,6 @@ async function systemCheck() {
   }
 }
 
-const commands = { status, list, pictures, feedback, block: () => block(true), unblock: () => block(false), systems, system, enable, disable, allow: () => allow(true), unallow: () => allow(false), add, remove, test, check };
+const commands = { status, list, pictures, feedback, pause, resume, block: () => block(true), unblock: () => block(false), systems, system, enable, disable, allow: () => allow(true), unallow: () => allow(false), add, remove, test, check };
 if (!commands[command]) fail(`Commands: ${Object.keys(commands).join(', ')}. Checks a rule of your own can name: ${Object.keys(CHECKS).join(', ')}. See the top of this file.`);
 await commands[command]();

@@ -8,6 +8,8 @@
 //   credentialFilesAllowed   file patterns the credential guard leaves alone, such as ".env.test"
 //   enabledRules             ids of rules that are off unless named here, such as "iban"
 //   disabledRules            ids of rules to switch off
+//   pausedRules              rules switched off until a time, after which they are on again by themselves:
+//                            { "json-web-token": "2026-12-02T10:15:00.000Z" }
 //   allowedValues            exact values no rule reports, such as a documented example key
 //   allowedPatterns          regular expressions; a value one of them matches whole is not reported
 //   customRules              rules of the person's own, see rules.mjs
@@ -79,6 +81,12 @@ export function loadSettings() {
   const taken = new Set(orgRules.map((rule) => rule.id));
   // What the organisation switches on stays on: its rules and the rules it enables.
   const locked = new Set([...list(org.enabledRules), ...taken]);
+  // A rule paused for a step is off until its time; the organisation's rules cannot be paused.
+  const pausedRules = Object.fromEntries(
+    Object.entries(own.pausedRules && typeof own.pausedRules === 'object' && !Array.isArray(own.pausedRules) ? own.pausedRules : {}).filter(
+      ([id, until]) => typeof until === 'string' && Date.parse(until) > Date.now() && !locked.has(id) && !(locked.has('personal') && PERSONAL_IDS.includes(id)),
+    ),
+  );
   const pick = (key, values, fallback) => [org[key], own[key]].find((value) => values.includes(value)) ?? fallback;
   const orgSystems = systems(org.customSystems);
   const takenSystems = new Set(orgSystems.map((system) => system.id));
@@ -90,7 +98,8 @@ export function loadSettings() {
     credentialFiles: pick('credentialFiles', ['guard', 'off'], 'guard'),
     credentialFilesAllowed: [...list(org.credentialFilesAllowed), ...list(own.credentialFilesAllowed)],
     enabledRules: [...locked, ...list(own.enabledRules)],
-    disabledRules: [...list(org.disabledRules), ...list(own.disabledRules).filter((id) => !locked.has(id) && !(locked.has('personal') && PERSONAL_IDS.includes(id)))],
+    pausedRules,
+    disabledRules: [...list(org.disabledRules), ...Object.keys(pausedRules), ...list(own.disabledRules).filter((id) => !locked.has(id) && !(locked.has('personal') && PERSONAL_IDS.includes(id)))],
     allowedValues: [...list(org.allowedValues), ...list(own.allowedValues)],
     allowedPatterns: [...list(org.allowedPatterns), ...list(own.allowedPatterns)],
     customRules: [...orgRules, ...rules(own.customRules).filter((rule) => !taken.has(rule.id))],

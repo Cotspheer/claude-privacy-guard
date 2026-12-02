@@ -324,7 +324,7 @@ let ruleIndex;
 
 /**
  * Where the rules find something in the text: [{ start, end, rule, kind }], in order and without overlaps.
- * Two findings that overlap become one, under the rule that starts first.
+ * Two findings that overlap become one, under the rule that starts first; `rules` names every rule that found it.
  */
 export function findSensitive(text) {
   if (typeof text !== 'string' || text.length < 8) return [];
@@ -345,7 +345,7 @@ export function findSensitive(text) {
       const value = text.slice(start, end);
       // What is hidden already is not found again, and what the user allowed is no finding.
       if (value.includes(' hidden]') || isAllowedValue(value)) continue;
-      found.push({ start, end, rule: rule.id, kind: rule.kind });
+      found.push({ start, end, rule: rule.id, kind: rule.kind, rules: [rule.id] });
     }
   }
   found.sort((a, b) => a.start - b.start || b.end - a.end);
@@ -354,6 +354,7 @@ export function findSensitive(text) {
     const last = kept[kept.length - 1];
     if (last && item.start < last.end) {
       if (item.end > last.end) last.end = item.end;
+      if (!last.rules.includes(item.rule)) last.rules.push(item.rule);
       continue;
     }
     kept.push(item);
@@ -376,5 +377,5 @@ export function maskSensitive(text) {
     position = item.end;
     if (item.kind === 'personal') personal++;
   }
-  return { text: masked + text.slice(position), count: found.length, secrets: found.length - personal, personal, rules: [...new Set(found.map((item) => item.rule))] };
+  return { text: masked + text.slice(position), count: found.length, secrets: found.length - personal, personal, rules: [...new Set(found.flatMap((item) => item.rules))] };
 }

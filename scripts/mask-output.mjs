@@ -6,6 +6,9 @@
 // The bytes of a picture or a PDF are left as they are: they hold no text to hide, and a placeholder written
 // into them makes the file unreadable for the model. What stands in a picture is the picture check's matter.
 
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { hideValues, valueHiding } from './credentials.mjs';
 import { PLACEHOLDER, loadAllow, mask, readHookInput } from './lib.mjs';
 import { dropBlockedLines } from './paths.mjs';
@@ -75,6 +78,16 @@ const parts = [
 ].filter(Boolean);
 const left = hidden.lines ? ` ${hidden.lines} line(s) from files and folders the user closed to Claude are left out; do not look for them another way.` : '';
 
+// The way on when a task needs a value a rule hid: the person's choice between doing the step and a pause.
+const skill = join(dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'rules', 'rules.mjs');
+const pause =
+  rules.size > 0 && existsSync(skill)
+    ? ' If the task cannot go on without a hidden value, first see whether one shell command can fetch and use it without printing it. If not, offer the user both ways and let them choose: ' +
+      'they do that step by hand, or the rule is paused for the step with ' +
+      `node "${skill.replace(/\\/g, '/')}" pause ${[...rules].join(' ')} --minutes 15 ` +
+      '(run it yourself and the guard asks them to confirm; or they run it in a terminal, or in Claude Code with "! " in front). A paused rule switches itself back on; "resume" in place of "pause" does it at once, so run that when the step is done.'
+    : '';
+
 if (parts.length > 0 || left) {
   process.stdout.write(
     JSON.stringify({
@@ -84,7 +97,8 @@ if (parts.length > 0 || left) {
         additionalContext:
           (parts.length > 0
             ? `privacy-guard: this output is shown with ${parts.join(', ')}${rules.size ? ` (rule ${[...rules].join(', ')})` : ''}. ` +
-              'The file or source still holds the real values. Never write a placeholder into a file, and do not try to recover what is hidden.'
+              'The file or source still holds the real values. Never write a placeholder into a file, and do not try to recover what is hidden.' +
+              pause
             : 'privacy-guard:') + left,
       },
     }),

@@ -67,6 +67,42 @@ test('the feedback tool is refused until the person opens it, and an organisatio
   assert.ok(!org.run('feedback', 'allow').ok);
 });
 
+test('a rule is paused for a step and is on again by itself', () => {
+  const jwt = [['ey', 'JhbGciOiJIUzI1NiJ9'].join(''), ['ey', 'JzdWIiOiIxMjM0NTY3ODkwIn0'].join(''), 'c2lnbmF0dXJlLXZhbHVl'].join('.');
+  const at = profile();
+  const shown = () => at.hook('mask-output.mjs', { tool_name: 'Bash', tool_input: { command: 'get-token' }, tool_response: { stdout: `token ${jwt}`, stderr: '' } });
+  // Hidden, and the message says how to go on: the command with the script's path and the rule's id.
+  const hidden = shown();
+  assert.ok(!hidden.updatedToolOutput.stdout.includes(jwt));
+  assert.match(hidden.additionalContext, /rules\.mjs" pause [a-z0-9- ]*json-web-token[a-z0-9- ]* --minutes 15/);
+  // A pause is the person's to confirm, its end is not.
+  assert.equal(at.guard('Bash', { command: 'node skills/rules/rules.mjs pause json-web-token --minutes 15' }).decision, 'ask');
+  assert.equal(at.guard('Bash', { command: 'node skills/rules/rules.mjs pause json-web-token' }, 'auto').decision, 'deny');
+  assert.equal(at.guard('Bash', { command: 'node skills/rules/rules.mjs resume json-web-token' }).decision, undefined);
+
+  const ids = /pause ([a-z0-9- ]+) --minutes/.exec(hidden.additionalContext)[1].split(' ');
+  const paused = at.run('pause', ...ids, '--minutes', '5');
+  assert.ok(paused.ok, paused.out);
+  assert.match(paused.out, /Paused until .*\(5 min\)/);
+  assert.equal(shown(), undefined);
+  assert.match(at.run('status').out, /Paused, on again by themselves: .*json-web-token \(until /);
+  assert.ok(at.run('resume').ok);
+  assert.equal(at.stored().pausedRules, undefined);
+  assert.ok(!shown().updatedToolOutput.stdout.includes(jwt));
+
+  // A pause whose time is over counts for nothing, and enable ends one.
+  const over = profile({ pausedRules: { 'json-web-token': '2020-01-01T00:00:00.000Z' } });
+  assert.ok(over.hook('mask-output.mjs', { tool_name: 'Bash', tool_response: { stdout: `token ${jwt}`, stderr: '' } }));
+  assert.ok(at.run('pause', 'json-web-token').ok);
+  assert.ok(at.run('enable', 'json-web-token').ok);
+  assert.equal(at.stored().pausedRules, undefined);
+  assert.ok(!at.run('pause', 'json-web-token', '--minutes', '900').ok);
+  assert.ok(!at.run('pause', 'no-such-rule').ok);
+
+  const org = profile(undefined, { enabledRules: ['iban'] });
+  assert.ok(!org.run('pause', 'iban').ok);
+});
+
 test('a glob names a file or folder anywhere, a run of folders, or a place on the computer', () => {
   const blocks = (glob, path) => globToRegExp(glob).test(path.toLowerCase());
   assert.ok(blocks('secrets', 'e:/work/app/secrets'));

@@ -1,6 +1,6 @@
 ---
 name: rules
-description: Manage the privacy guard's rules for secrets and personal data. Switches rules on and off (IBAN, Swiss AHV number, payment card, phone number, US social security number), allows single values or files a rule is wrong about, and builds a new rule from the user's description of what to protect (a matter number, a customer id, a patient number, an internal token format), tests it and checks against the user's own session history whether it would get in their way. Also closes files and folders to Claude by glob, and sets which systems Claude may reach (Kubernetes, Azure, AWS, databases, monitoring, remote shells, systems of the user's own): open, confirmed call by call, or refused. Use when the user wants to protect a kind of value, asks which rules exist or why a value was hidden or a call refused, wants to stop a false alarm, wants Claude kept out of a folder, a file, a command line tool, a database, a cluster or another system, or sets rules up for a team or an organisation.
+description: Manage the privacy guard's rules for secrets and personal data. Switches rules on and off (IBAN, Swiss AHV number, payment card, phone number, US social security number), allows single values or files a rule is wrong about, and builds a new rule from the user's description of what to protect (a matter number, a customer id, a patient number, an internal token format), tests it and checks against the user's own session history whether it would get in their way. Also closes files and folders to Claude by glob, and sets which systems Claude may reach (Kubernetes, Azure, AWS, databases, monitoring, remote shells, systems of the user's own): open, confirmed call by call, or refused. Pauses a rule for a step that needs a hidden value (a token for an upload or an API call) and switches it back on. Use when a task of yours needs a value the guard hid, when the user wants to protect a kind of value, asks which rules exist or why a value was hidden or a call refused, wants to stop a false alarm, wants Claude kept out of a folder, a file, a command line tool, a database, a cluster or another system, or sets rules up for a team or an organisation.
 ---
 
 # Rules for secrets and personal data
@@ -15,6 +15,8 @@ Do not edit that file yourself.
 | Every rule's id | `node rules.mjs list` or `list stripe` |
 | Switch personal data rules on | `node rules.mjs enable iban ch-ahv-number` (`personal` for all five) |
 | Switch a rule off | `node rules.mjs disable phone-number` |
+| Switch a rule off for one step | `node rules.mjs pause json-web-token --minutes 15`; it is on again by itself |
+| End a pause now | `node rules.mjs resume` (every pause) or `resume json-web-token` |
 | A value no rule should report | `node rules.mjs allow value "CH93 0076 2011 6238 5295 7"` |
 | A kind of value no rule should report | `node rules.mjs allow pattern "TEST-[0-9]{6}"` |
 | A file the credential guard leaves alone | `node rules.mjs allow file ".env.test"` |
@@ -34,8 +36,8 @@ Do not edit that file yourself.
 | Which rules find something in a text | `node rules.mjs test "<text>"` |
 | Would a rule get in the way | `node rules.mjs check <id>` |
 
-What tightens the guard runs at once: `enable`, `add`, `block`, `system <id> ask` or `deny`, `system add`, `feedback deny`.
-What loosens it brings up a question to the user, by design: `disable`, `allow`, `remove`, `pictures`,
+What tightens the guard runs at once: `enable`, `add`, `block`, `system <id> ask` or `deny`, `system add`, `feedback deny`, `resume`.
+What loosens it brings up a question to the user, by design: `disable`, `pause`, `allow`, `remove`, `pictures`,
 `unblock`, `system <id> allow`, `system remove`, `feedback allow`. Say before you run one of those what it does and why; in a permission mode
 where no question reaches the user it is refused, and then you give them the command to run themselves, in a
 message of its own with the command alone in a code block.
@@ -228,6 +230,36 @@ report, tell them how to open the tool.
 Claude Code's own switch takes the tool away altogether: `"feedbackDrafts": "off"` in `settings.json`. The
 guard's telemetry settings files carry it, next to `DISABLE_FEEDBACK_COMMAND`, which takes the `/feedback`
 command away. `status` says whether the profile's `settings.json` has both, and names what is missing.
+
+## A task needs a value the guard hides
+
+A token for an upload, a key for one API call: the tool's output came back with a placeholder, and the step
+cannot be done without the value. Don't work around the guard, and don't stop at "do it by hand" either.
+
+1. See whether the value can stay out of the conversation. One shell command that fetches the token and uses
+   it (a variable, a pipe) never prints it, and then nothing has to change.
+2. If not, give the user both ways in one message and let them choose:
+   - **By hand.** The steps they take themselves, as exact as you can make them (which page, which files,
+     which button).
+   - **A pause.** The rule the guard's message named is switched off for the step and comes back on by itself:
+     `pause <id> --minutes 15`. Say what that means: until then every value of that kind reaches you, not only
+     the one you need (a paused `json-web-token` lets every such token through, from any tool).
+3. For the pause, write the whole command with the script's full path, alone in a code block, and say the
+   three ways to run it: you run it and the guard asks them to confirm; they run it in a terminal; or in
+   Claude Code with `! ` in front. In a permission mode where no question reaches them, only the last two
+   work.
+
+   ```
+   node "<this skill's folder>/rules.mjs" pause json-web-token --minutes 15
+   ```
+
+4. Once the rule is paused, do the step: fetch a fresh value if the earlier one has expired, and keep it out
+   of files, commits and messages.
+5. Run `resume <id>` as soon as the step is done; it needs no confirmation. Tell the user the rule is on
+   again. If you forget or the session ends, the pause runs out by itself.
+
+Pick the shortest time that covers the step; 240 minutes is the most. `disable` is for a rule the user never
+wants, not for a step. A rule the organisation switched on cannot be paused.
 
 ## A false alarm
 

@@ -281,10 +281,10 @@ function settingsDecision(payload) {
   const writes = ((tool === 'Write' || tool === 'Edit') && isGuarded(input.file_path ?? '')) || ((tool === 'Bash' || tool === 'PowerShell') && named(input.command) && /(?:>|\bset-content\b|\bout-file\b|\btee\b|\bsed\b|\bmv\b|\bcp\b|\bmove-item\b|\bcopy-item\b|\brm\b|\bremove-item\b|writeFile)/i.test(asText(input.command)));
   // The rules skill's script is the way to change the settings. What tightens the guard (enable, add) runs;
   // what loosens it (a rule off, a value or a file allowed, a rule taken out) is the person's to confirm.
-  const loosens = (tool === 'Bash' || tool === 'PowerShell') && /\brules\.mjs["']?\s+(?:(?:disable|allow|remove|pictures|unblock)\b|system\s+(?:remove\b|\S+\s+allow\b)|feedback\s+allow\b)/.test(asText(input.command));
+  const loosens = (tool === 'Bash' || tool === 'PowerShell') && /\brules\.mjs["']?\s+(?:(?:disable|pause|allow|remove|pictures|unblock)\b|system\s+(?:remove\b|\S+\s+allow\b)|feedback\s+allow\b)/.test(asText(input.command));
   if (!writes && !loosens) return undefined;
   const what = loosens
-    ? 'privacy-guard: this call loosens the guard: it switches a rule off, allows a value, a file or a folder, takes a rule out, changes how pictures are handled, opens a blocked file or folder again, opens a system, or opens the feedback tool.'
+    ? 'privacy-guard: this call loosens the guard: it switches a rule off or pauses it, allows a value, a file or a folder, takes a rule out, changes how pictures are handled, opens a blocked file or folder again, opens a system, or opens the feedback tool.'
     : "privacy-guard: this call changes the guard's settings (privacy-guard.json), where rules are switched off and files are allowed.";
   if (cannotAsk(payload.permission_mode)) {
     return { deny: `${what} The person has to confirm that, and this session runs in the permission mode "${payload.permission_mode}", where a question does not reach them. Show them the change and let them make it.` };
